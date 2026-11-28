@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "drumfem"
+version = "1.0.0"
+description = "A small P1 finite element code for vibrating membranes and isospectral drums"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "scipy>=1.11", "matplotlib>=3.8", "gmsh>=4.11"]
+
+[project.optional-dependencies]
+media = ["pillow>=10", "imageio>=2.31", "imageio-ffmpeg>=0.4.9"]
+notebook = ["jupyter", "ipywidgets"]
+test = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E731"]
