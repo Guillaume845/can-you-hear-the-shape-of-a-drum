@@ -14,17 +14,119 @@ Sounds: [drum A](sounds/drum_a.wav), [drum B](sounds/drum_b.wav), [a square of t
 
 I learned finite elements in the course *Variational Analysis of PDEs* at École polytechnique (Philippe Moireau, exercise sessions with Lucas Chesnel). In the course we wrote a P1 solver for Poisson problems on the unit square. I wanted to take that code further, on a problem where the answer is not obvious and where I could check myself against an independent reference. The GWW drums fit: they have re-entrant corners, which make the problem harder than the examples in the course, and Driscoll (1997) computed their first 25 eigenvalues to 12 digits with a completely different method.
 
-## Method
+## From the wave equation to finite elements
 
-The modes of a membrane fixed on its boundary are the Dirichlet eigenpairs of the Laplacian, $-\Delta \varphi = \lambda \varphi$ in $\Omega$, $\varphi = 0$ on $\partial\Omega$, and the frequencies are proportional to $\sqrt{\lambda}$. With P1 elements the weak form gives the generalised eigenproblem
+### The equation
 
-$$\mathbb{K}\,\Phi = \lambda\,\mathbb{M}\,\Phi, \qquad \mathbb{K}_{ij} = \int_\Omega \nabla\phi_j\cdot\nabla\phi_i, \quad \mathbb{M}_{ij} = \int_\Omega \phi_j\,\phi_i,$$
+Let $\Omega \subset \mathbb{R}^2$ be the shape of the drum and $w(x,t)$ the vertical displacement of the membrane. For a membrane of tension $T$ and surface density $\rho$, fixed along its rim, small vibrations satisfy the wave equation
 
-on the interior vertices, which I solve with ARPACK in shift-invert mode. Since the method is conforming, every discrete eigenvalue is above the exact one.
+$$
+\frac{\partial^2 w}{\partial t^2} = c^2\, \Delta w \quad \text{in } \Omega, \qquad w = 0 \quad \text{on } \partial\Omega, \qquad c^2 = \frac{T}{\rho}.
+$$
 
-Gmsh generates the initial meshes. The rest is in `src/drumfem`: assembly (vectorised with NumPy, about 150 times faster than the element loop I had in the course), boundary conditions, the eigensolver, a residual error estimator and newest-vertex bisection for local refinement.
+Looking for solutions that oscillate at a single frequency, $w(x,t) = \varphi(x)\cos(\omega t)$, gives the Dirichlet eigenvalue problem for the Laplacian:
 
-The animation uses $w(x,t) = \sum_k a_k \varphi_k(x)\cos(\omega_k t)\,e^{-t/\tau_k}$, where $a_k$ is the projection of the initial strike (a Gaussian bump) on mode $k$. The damping times $\tau_k$ are not part of the wave equation, I chose them so that high modes decay faster.
+$$
+-\Delta \varphi = \lambda\, \varphi \quad \text{in } \Omega, \qquad \varphi = 0 \quad \text{on } \partial\Omega, \qquad \lambda = \frac{\omega^2}{c^2}.
+$$
+
+The notes of the drum are the frequencies $\omega_k = c\sqrt{\lambda_k}$, so hearing the drum means knowing its eigenvalues $\lambda_1 < \lambda_2 \le \lambda_3 \le \dots$
+
+### Weak formulation
+
+Multiply the equation by a test function $v$ that vanishes on $\partial\Omega$ and integrate over $\Omega$. Green's formula moves one derivative onto $v$:
+
+$$
+-\int_\Omega \Delta\varphi \; v \, dx = \int_\Omega \nabla\varphi \cdot \nabla v \, dx - \int_{\partial\Omega} \frac{\partial \varphi}{\partial n}\, v \, ds ,
+$$
+
+and the boundary term is zero because $v = 0$ there. The natural space is $H^1_0(\Omega)$, the functions with square integrable gradient that vanish on the boundary. Writing
+
+$$
+a(u,v) = \int_\Omega \nabla u \cdot \nabla v \, dx, \qquad m(u,v) = \int_\Omega u\, v \, dx,
+$$
+
+the problem becomes: find $\lambda \in \mathbb{R}$ and $\varphi \in H^1_0(\Omega)$, $\varphi \neq 0$, such that
+
+$$
+a(\varphi, v) = \lambda\, m(\varphi, v) \qquad \text{for all } v \in H^1_0(\Omega).
+$$
+
+The form $a$ is symmetric and, by the Poincaré inequality, coercive on $H^1_0(\Omega)$. Together with the compact embedding of $H^1_0(\Omega)$ in $L^2(\Omega)$, this gives a sequence of eigenvalues $0 < \lambda_1 < \lambda_2 \le \dots \to \infty$ and eigenfunctions forming an orthonormal basis of $L^2(\Omega)$. They are characterised by the min-max principle
+
+$$
+\lambda_k = \min_{\substack{E \subset H^1_0(\Omega) \\ \dim E = k}} \; \max_{v \in E \setminus \{0\}} \frac{a(v,v)}{m(v,v)} ,
+$$
+
+which is the property that makes the discretisation below behave well.
+
+### Galerkin approximation with P1 elements
+
+Take a triangulation $\mathcal{T}_h$ of $\Omega$ with vertices $x_1, \dots, x_N$, and let $\mathcal{I}$ be the set of interior vertices. Replace $H^1_0(\Omega)$ by the finite dimensional space
+
+$$
+V_h = \{\, v \in C^0(\overline{\Omega}) \;:\; v|_T \text{ is affine for every } T \in \mathcal{T}_h, \; v = 0 \text{ on } \partial\Omega \,\} .
+$$
+
+A basis of $V_h$ is given by the hat functions $\phi_i$, $i \in \mathcal{I}$, affine on each triangle with $\phi_i(x_j) = \delta_{ij}$. Writing $\varphi_h = \sum_{j \in \mathcal{I}} \Phi_j\, \phi_j$, where $\Phi_j = \varphi_h(x_j)$ is the value at vertex $j$, and testing with $v = \phi_i$ for every $i \in \mathcal{I}$:
+
+$$
+\sum_{j \in \mathcal{I}} a(\phi_j, \phi_i)\, \Phi_j = \lambda_h \sum_{j \in \mathcal{I}} m(\phi_j, \phi_i)\, \Phi_j \qquad \text{for all } i \in \mathcal{I}.
+$$
+
+This is the generalised eigenvalue problem
+
+$$
+\mathbb{K}\, \Phi = \lambda_h\, \mathbb{M}\, \Phi, \qquad \mathbb{K}_{ij} = \int_\Omega \nabla\phi_j \cdot \nabla\phi_i \, dx, \qquad \mathbb{M}_{ij} = \int_\Omega \phi_j\, \phi_i \, dx ,
+$$
+
+with $\mathbb{K}$ (stiffness) and $\mathbb{M}$ (mass) symmetric positive definite and sparse, since $\phi_i \phi_j = 0$ unless $x_i$ and $x_j$ share a triangle. Since $V_h \subset H^1_0(\Omega)$, the min-max principle over the smaller space gives
+
+$$
+\lambda_k \le \lambda_{h,k} \qquad \text{for every } k,
+$$
+
+so the computed eigenvalues are always upper bounds. When the eigenfunctions are smooth the error is $\lambda_{h,k} - \lambda_k = O(h^2)$, twice the order of the $H^1$ error on the eigenfunction.
+
+### Computing the matrices triangle by triangle
+
+The integrals split over the triangles, $\mathbb{K} = \sum_T \mathbb{K}^T$ and $\mathbb{M} = \sum_T \mathbb{M}^T$, and on each triangle only its three vertices contribute. Let $S_1, S_2, S_3$ be the vertices of $T$ and map the reference triangle $\hat T = \{\xi_1, \xi_2 \ge 0, \ \xi_1 + \xi_2 \le 1\}$ onto $T$ with
+
+$$
+F_T(\xi) = S_1 + B_T\, \xi, \qquad B_T = \big[\, S_2 - S_1 \;\big|\; S_3 - S_1 \,\big], \qquad |T| = \tfrac12 \lvert \det B_T \rvert .
+$$
+
+The local basis functions are $\hat\phi_1 = 1 - \xi_1 - \xi_2$, $\hat\phi_2 = \xi_1$, $\hat\phi_3 = \xi_2$, and by the chain rule their gradients on $T$ are constant:
+
+$$
+\nabla \phi_i = B_T^{-\top}\, \hat\nabla \hat\phi_i, \qquad \hat\nabla\hat\phi_1 = \begin{pmatrix} -1 \\ -1 \end{pmatrix}, \quad \hat\nabla\hat\phi_2 = \begin{pmatrix} 1 \\ 0 \end{pmatrix}, \quad \hat\nabla\hat\phi_3 = \begin{pmatrix} 0 \\ 1 \end{pmatrix}.
+$$
+
+The two $3 \times 3$ element matrices are then exact:
+
+$$
+\mathbb{K}^T_{ij} = |T|\; \nabla\phi_j \cdot \nabla\phi_i, \qquad \mathbb{M}^T_{ij} = \frac{|T|}{12}\,(1 + \delta_{ij}), \qquad i, j \in \{1, 2, 3\}.
+$$
+
+Assembly adds each entry $\mathbb{K}^T_{ij}$ at the global position of the pair of vertices $(S_i, S_j)$. In the code, all element matrices are computed at once with NumPy and summed into a sparse matrix in a single call, which is about 150 times faster than the loop over triangles I wrote in the course, for identical matrices.
+
+### Boundary condition and solver
+
+The Dirichlet condition is imposed by keeping only the rows and columns of interior vertices, since $\Phi_j = 0$ on the boundary. The smallest eigenvalues of $\mathbb{K}\Phi = \lambda_h \mathbb{M}\Phi$ are computed with ARPACK in shift-invert mode: one sparse LU factorisation of $\mathbb{K}$, then a Lanczos iteration on $\mathbb{K}^{-1}\mathbb{M}$, whose largest eigenvalues are the $1/\lambda_{h,k}$. The eigenvectors are normalised so that $\Phi_k^\top \mathbb{M}\, \Phi_l = \delta_{kl}$.
+
+The same matrices solve the other problems of the course. For instance $-\Delta u + u = f$ with a homogeneous Neumann condition has no boundary term in its weak form and no constrained vertex, and becomes the linear system $(\mathbb{K} + \mathbb{M})\, U = F$ with $F_i = \int_\Omega f\, \phi_i \, dx$.
+
+### Back to the motion of the drum
+
+Once the modes are known, the motion after a strike with initial shape $w_0$ and zero initial velocity is a sum of standing waves:
+
+$$
+w_h(x,t) = \sum_{k} a_k\, \varphi_{h,k}(x) \cos(\omega_k t)\, e^{-t/\tau_k}, \qquad a_k = \Phi_k^\top \mathbb{M}\, W_0, \qquad \omega_k = c\sqrt{\lambda_{h,k}},
+$$
+
+where $W_0$ holds the values of $w_0$ (a Gaussian bump) at the vertices. The damping times $\tau_k$ are not part of the wave equation; I chose $\tau_k \propto \lambda_k^{-1/2}$ so that high modes die out faster. The animation and the sounds are computed from this formula.
+
+Gmsh generates the initial meshes. Everything else is in `src/drumfem`: assembly, boundary conditions, the eigensolver, the error estimator and newest-vertex bisection used below.
 
 ## Checking the solver
 
